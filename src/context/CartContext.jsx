@@ -1,98 +1,103 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
-import { getProductById } from "../data/products.js";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useToast } from "./ToastContext.jsx";
-
-export const FREE_DELIVERY_FROM = 5000; // бесплатная доставка от суммы
-export const DELIVERY_PRICE = 300;
-const PROMOS = { SHOP10: 10, CLUB20: 20 }; // промокод -> скидка в %
 
 const CartContext = createContext(null);
 
+async function requestCart(action) {
+  const response = await fetch("/api/cart", action && {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(action),
+  });
+  if (response.status === 422 && action?.action === "promo") return null;
+  if (!response.ok) throw new Error(`Cart API: ${response.status}`);
+  return response.json();
+}
+
+async function loadCart() {
+  let savedItems;
+  try {
+    savedItems = JSON.parse(localStorage.getItem("cart"));
+  } catch {
+    return requestCart();
+  }
+  if (!savedItems || typeof savedItems !== "object" || Array.isArray(savedItems)) {
+    return requestCart();
+  }
+  const items = Object.fromEntries(
+    Object.entries(savedItems).filter(([, qty]) => Number.isSafeInteger(qty) && qty > 0),
+  );
+  const cart = await requestCart({ action: "import", items });
+  try {
+    localStorage.removeItem("cart");
+  } catch {
+    // Корзина уже на сервере.
+  }
+  return cart;
+}
+
 export function CartProvider({ children }) {
   const toast = useToast();
-  const [items, setItems] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("cart")) ?? {};
-    } catch {
-      return {};
-    }
-  });
-  const [promoCode, setPromoCode] = useState("");
+  const [cart, setCart] = useState(null);
+  const [status, setStatus] = useState("loading");
+  const [pending, setPending] = useState(0);
+  const queue = useRef(Promise.resolve());
+
+  function run(task) {
+    setPending((n) => n + 1);
+    queue.current = queue.current.then(task).catch(() => {
+      toast("Не удалось связаться с сервером корзины");
+    }).finally(() => {
+      setPending((n) => n - 1);
+    });
+  }
+
+  function reload() {
+    setStatus("loading");
+    run(async () => {
+      try {
+        setCart(await loadCart());
+        setStatus("ready");
+      } catch (error) {
+        setStatus("error");
+        throw error;
+      }
+    });
+  }
 
   useEffect(() => {
-    try {
-      localStorage.setItem("cart", JSON.stringify(items));
-    } catch {
-      /* ignore */
-    }
-  }, [items]);
+    reload();
+  }, []);
 
-  const add = useCallback(
-    (id) => {
-      setItems((p) => ({ ...p, [id]: Math.min((p[id] ?? 0) + 1, 99) }));
-      toast("Товар добавлен в корзину");
-    },
-    [toast],
-  );
-
-  const setQty = useCallback((id, qty) => {
-    setItems((p) => {
-      const next = { ...p };
-      if (qty <= 0) delete next[id];
-      else next[id] = Math.min(qty, 99);
-      return next;
+  function update(action, successMessage) {
+    run(async () => {
+      if (status !== "ready") {
+        setCart(await loadCart());
+        setStatus("ready");
+      }
+      const next = await requestCart(action);
+      if (!next) {
+        toast("Такого промокода нет");
+        return;
+      }
+      setCart(next);
+      if (successMessage) toast(successMessage);
     });
-  }, []);
-
-  const clear = useCallback(() => {
-    setItems({});
-    setPromoCode("");
-  }, []);
-
-  const applyPromo = useCallback((code) => {
-    const c = code.trim().toUpperCase();
-    if (PROMOS[c]) {
-      setPromoCode(c);
-      return true;
-    }
-    return false;
-  }, []);
-
-  const totals = useMemo(() => {
-    const lines = Object.entries(items)
-      .map(([id, qty]) => ({ product: getProductById(id), qty }))
-      .filter((l) => l.product);
-    const count = lines.reduce((s, l) => s + l.qty, 0);
-    const subtotal = lines.reduce((s, l) => s + l.product.price * l.qty, 0);
-    const percent = PROMOS[promoCode] ?? 0;
-    const discount = Math.round((subtotal * percent) / 100);
-    const afterDiscount = subtotal - discount;
-    const delivery =
-      lines.length === 0 || afterDiscount >= FREE_DELIVERY_FROM
-        ? 0
-        : DELIVERY_PRICE;
-    return {
-      lines,
-      count,
-      subtotal,
-      percent,
-      discount,
-      delivery,
-      afterDiscount,
-      promoCode,
-      total: afterDiscount + delivery,
-    };
-  }, [items, promoCode]);
+  }
 
   return (
-    <CartContext.Provider value={{ ...totals, add, setQty, clear, applyPromo }}>
+    <CartContext.Provider value={{
+      lines: [],
+      count: 0,
+      ...cart,
+      status,
+      pending: pending > 0,
+      reload,
+      add: (id) => update({ action: "quantity", id, delta: 1 }, "Товар добавлен в корзину"),
+      changeQty: (id, delta) => update({ action: "quantity", id, delta }),
+      clear: () => update({ action: "clear" }),
+      applyPromo: (code) => update({ action: "promo", code }, "Промокод применён"),
+    }}>
       {children}
     </CartContext.Provider>
   );

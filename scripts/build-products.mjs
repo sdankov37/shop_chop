@@ -1,14 +1,14 @@
-// Генератор src/data/products.js из старых HTML-файлов (папка old-site/).
+// Генератор src/data/products.json из старых HTML-файлов (папка old-site/).
 // Запуск: npm run products
 // Карточные данные берутся из catalog.html, подробные — из *_product.html.
 // Если какого-то *_product.html нет в old-site/, товар всё равно попадёт
-// в products.js (только с данными из каталога).
+// в products.json (только с данными из каталога).
 import fs from "node:fs";
 import path from "node:path";
 import * as cheerio from "cheerio";
 
 const SRC = "./old-site";
-const OUT = "./src/data/products.js";
+const OUT = "./src/data/products.json";
 
 const idMap = {
   "Jor_product.html": "jordan-ball",
@@ -108,13 +108,7 @@ const products = cards.map((card) => {
   return product;
 });
 
-const output = `// Файл создан скриптом scripts/build-products.mjs (npm run products)
-export const products = ${JSON.stringify(products, null, 2)};
-
-export const getProductById = (id) => products.find((p) => p.id === id);
-
-export const formatPrice = (n) => n.toLocaleString("ru-RU") + " руб.";
-`;
+const output = JSON.stringify(products, null, 2) + "\n";
 
 fs.mkdirSync(path.dirname(OUT), { recursive: true });
 fs.writeFileSync(OUT, output, "utf8");

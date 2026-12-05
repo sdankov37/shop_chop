@@ -1,29 +1,30 @@
 import { useState } from "react";
 import Modal from "./Modal.jsx";
 import { formatPrice } from "../data/products.js";
-import { FREE_DELIVERY_FROM, useCart } from "../context/CartContext.jsx";
-import { useToast } from "../context/ToastContext.jsx";
+import { useCart } from "../context/CartContext.jsx";
 
 export default function CartModal({ open, onClose, onCheckout }) {
   const cart = useCart();
-  const toast = useToast();
   const [code, setCode] = useState("");
 
   const submitPromo = (e) => {
     e.preventDefault();
-    toast(cart.applyPromo(code) ? "Промокод применён" : "Такого промокода нет");
+    cart.applyPromo(code);
     setCode("");
   };
 
-  const left = Math.max(0, FREE_DELIVERY_FROM - cart.afterDiscount);
-  const progress = Math.min(
-    100,
-    (cart.afterDiscount / FREE_DELIVERY_FROM) * 100,
-  );
+  const left = Math.max(0, cart.freeDeliveryFrom - cart.afterDiscount);
+  const progress = Math.min(100, (cart.afterDiscount / cart.freeDeliveryFrom) * 100);
 
   return (
     <Modal open={open} onClose={onClose} title="Корзина">
-      {cart.lines.length === 0 ? (
+      {cart.status === "loading" ? (
+        <p>Загрузка корзины…</p>
+      ) : cart.status === "error" ? (
+        <button type="button" className="button button--secondary" onClick={cart.reload}>
+          Повторить загрузку корзины
+        </button>
+      ) : cart.lines.length === 0 ? (
         <p>Корзина пуста. Добавьте товары из каталога.</p>
       ) : (
         <>
@@ -57,7 +58,7 @@ export default function CartModal({ open, onClose, onCheckout }) {
                   <button
                     type="button"
                     aria-label="Меньше"
-                    onClick={() => cart.setQty(product.id, qty - 1)}
+                    onClick={() => cart.changeQty(product.id, -1)}
                   >
                     −
                   </button>
@@ -65,7 +66,7 @@ export default function CartModal({ open, onClose, onCheckout }) {
                   <button
                     type="button"
                     aria-label="Больше"
-                    onClick={() => cart.setQty(product.id, qty + 1)}
+                    onClick={() => cart.changeQty(product.id, 1)}
                   >
                     +
                   </button>
@@ -123,6 +124,7 @@ export default function CartModal({ open, onClose, onCheckout }) {
             <button
               className="button button--primary"
               type="button"
+              disabled={cart.pending}
               onClick={onCheckout}
             >
               Оформить заявку
